@@ -23,20 +23,16 @@ def deb_template(db):
     return Template.objects.create(name="Debian", os="DEB")
 
 
-def test_collector_target_has_no_double_quotes():
+def test_collector_target_embeds_collector_as_base64():
+    import base64
+
     target = collector_target()
-    assert '"' not in target
-    assert "Microsoft.Update.Session" in target
-
-
-def test_collector_target_refuses_double_quotes(tmp_path, monkeypatch):
-    import extensions.winupdate.management.commands.winupdate_setup as mod
-
-    bad = tmp_path / "collector.ps1"
-    bad.write_text('Write-Output "oops"', encoding="utf-8")
-    monkeypatch.setattr(mod, "COLLECTOR_PATH", bad)
-    with pytest.raises(ValueError):
-        collector_target()
+    assert "FromBase64String" in target
+    # the payload round-trips to the collector source
+    encoded = target.split("FromBase64String('", 1)[1].split("')", 1)[0]
+    decoded = base64.b64decode(encoded).decode("utf-8")
+    assert "Microsoft.Update.Session" in decoded
+    assert "Get-HotFix" in decoded
 
 
 def test_setup_creates_section_and_fields(win_template, deb_template):
@@ -52,7 +48,7 @@ def test_setup_creates_section_and_fields(win_template, deb_template):
     assert section.retrieval_method == "PW"
     assert section.retrieval_output == "JSON"
     assert section.is_active is True
-    assert "Microsoft.Update.Session" in section.target
+    assert "FromBase64String" in section.target
     assert not Section.objects.filter(name=SECTION_NAME, template=deb_template).exists()
     assert section.fields.count() == len(FIELD_SPECS)
     for name, key, order in FIELD_SPECS:
@@ -76,4 +72,4 @@ def test_setup_updates_existing_target(win_template):
     section.save()
     call_command("winupdate_setup")
     section.refresh_from_db()
-    assert "Microsoft.Update.Session" in section.target
+    assert "FromBase64String" in section.target

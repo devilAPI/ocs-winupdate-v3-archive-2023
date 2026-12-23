@@ -22,13 +22,13 @@ No PHP, no Perl, no v2 plugin mechanisms.
 
 ## Architecture (why no staging/bootstrap package)
 
-The collector (`backend/winupdate/collector.ps1`) is embedded **inline** into
-the template section's `target` (a `TextField`) by the `winupdate_setup`
-management command. The v3 agent executes template sections with
-`powershell.exe -Command`, so — unlike file-based collectors — nothing has to
-be staged on the client first and no bootstrap deployment package is needed.
-Constraint: the collector must not contain a single double-quote character
-(`winupdate_setup` enforces this).
+The collector (`backend/winupdate/collector.ps1`) is embedded into the
+template section's `target` (a `TextField`) by the `winupdate_setup`
+management command, as a base64 payload decoded and `Invoke-Expression`-ed
+by the agent's `powershell.exe -Command` invocation. So — unlike file-based
+collectors — nothing has to be staged on the client first and no bootstrap
+deployment package is needed. Base64-embedding also sidesteps all
+command-line quoting and statement-separator pitfalls.
 
 ```
 agent (Dart)                     server (Django)

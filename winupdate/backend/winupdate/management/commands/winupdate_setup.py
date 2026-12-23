@@ -1,11 +1,11 @@
 """One-time setup: create the WinUpd WIN template section.
 
-The collector (collector.ps1) is embedded verbatim into the section target:
-the agent executes template sections with powershell.exe -Command, and the
-target column is a TextField, so no client-side staging or bootstrap
-deployment package is needed (unlike file-based collectors). The collector
-file must not contain any double-quote character - winupdate_setup refuses
-to install one that does.
+The collector (collector.ps1) is embedded into the section target as a
+base64 payload: the agent executes template sections with
+powershell.exe -Command, and the target column is a TextField, so no
+client-side staging or bootstrap deployment package is needed (unlike
+file-based collectors). Base64-embedding sidesteps every quoting problem
+(command-line quotes, statement separators) the one-liner approach has.
 """
 
 import logging
@@ -43,15 +43,16 @@ FIELD_SPECS = [
 
 
 def collector_target():
-    """The PowerShell collector as an inline template-section target."""
-    source = COLLECTOR_PATH.read_text(encoding="utf-8")
-    if '"' in source:
-        raise ValueError(
-            "collector.ps1 must not contain double quotes: it is passed as "
-            "a powershell.exe -Command argument"
-        )
-    # normalize newlines: the target travels through JSON payloads
-    return " ".join(line.strip() for line in source.splitlines() if line.strip())
+    """The PowerShell collector as an inline base64 template-section target."""
+    import base64
+
+    source = COLLECTOR_PATH.read_text(encoding="utf-8-sig")
+    encoded = base64.b64encode(source.encode("utf-8")).decode("ascii")
+    return (
+        "[System.Text.Encoding]::UTF8.GetString("
+        "[System.Convert]::FromBase64String('" + encoded + "')) "
+        "| Invoke-Expression"
+    )
 
 
 class Command(BaseCommand):
