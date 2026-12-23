@@ -42,7 +42,12 @@ def test_collector_target_refuses_double_quotes(tmp_path, monkeypatch):
 def test_setup_creates_section_and_fields(win_template, deb_template):
     call_command("winupdate_setup")
 
-    assert Section.objects.filter(name=SECTION_NAME).count() == 1
+    # setup attaches the section to EVERY WIN template (core templates
+    # included): assert per-template uniqueness instead of a global count
+    for tpl in Template.objects.filter(os="WIN"):
+        assert (
+            Section.objects.filter(name=SECTION_NAME, template=tpl).count() == 1
+        )
     section = Section.objects.get(name=SECTION_NAME, template=win_template)
     assert section.retrieval_method == "PW"
     assert section.retrieval_output == "JSON"
@@ -59,12 +64,14 @@ def test_setup_creates_section_and_fields(win_template, deb_template):
 def test_setup_is_idempotent(win_template):
     call_command("winupdate_setup")
     call_command("winupdate_setup")
-    assert Section.objects.filter(name=SECTION_NAME).count() == 1
+    assert (
+        Section.objects.filter(name=SECTION_NAME, template=win_template).count() == 1
+    )
 
 
 def test_setup_updates_existing_target(win_template):
     call_command("winupdate_setup")
-    section = Section.objects.get(name=SECTION_NAME)
+    section = Section.objects.get(name=SECTION_NAME, template=win_template)
     section.target = "old"
     section.save()
     call_command("winupdate_setup")
