@@ -109,17 +109,23 @@ def test_is_stale_logic(asset):
     state = ingest_asset(asset, rows=[_row()])
     # no last_update on the asset yet, but we have ingested -> not stale
     assert is_stale(state, asset) is False
-    # last_update newer than last_scan -> stale
     from datetime import timedelta
 
+    from asset.inventory_base.models import InventoryBase
     from django.utils import timezone
 
-    asset.last_update = timezone.now() + timedelta(minutes=5)
-    asset.save()
+    # last_update is auto-updated on save (auto_now): use queryset.update()
+    # to pin it to a fixed value like a real inventory contact would
+    InventoryBase.objects.filter(id=asset.id).update(
+        last_update=timezone.now() + timedelta(minutes=5)
+    )
+    asset.refresh_from_db()
     assert is_stale(state, asset) is True
     # last_update older than last_scan -> not stale
-    asset.last_update = timezone.now() - timedelta(days=365)
-    asset.save()
+    InventoryBase.objects.filter(id=asset.id).update(
+        last_update=timezone.now() - timedelta(days=365)
+    )
+    asset.refresh_from_db()
     state.refresh_from_db()
     assert is_stale(state, asset) is False
 
@@ -144,9 +150,7 @@ def test_ingest_is_atomic_on_error(asset, monkeypatch):
     def boom(*args, **kwargs):
         raise RuntimeError("boom")
 
-    monkeypatch.setattr(
-        "extensions.winupdate.models.WinupdItem.bulk_create", boom
-    )
+    monkeypatch.setattr(WinupdItem.objects, "bulk_create", boom)
     try:
         ingest_asset(asset, rows=[_row(kb="KB0000001")])
     except Exception:
