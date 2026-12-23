@@ -12,11 +12,30 @@ from rest_framework.views import APIView
 
 from permission.permissions import DefaultModelPermissions
 
-from .ingestion import assets_with_section, ingest_all_stale, ingest_asset, ingest_if_stale
+from .ingestion import assets_with_section, ingest_asset, ingest_if_stale
 from .models import WinupdItem, WinupdState
 from .serializers import WinupdItemSerializer, WinupdStateSerializer
 
 logger = logging.getLogger("extensions.winupdate")
+
+
+def _asset_is_visible(request, asset):
+    visible = visible_asset_ids_for(request)
+    if visible is None:
+        return True
+    return visible.filter(pk=asset.id).exists()
+
+
+def _visible_assets_with_section(request):
+    """assets_with_section() intersected with the user's visible assets.
+
+    Unrestricted users (None scope) see the full set.
+    """
+    assets = assets_with_section()
+    visible = visible_asset_ids_for(request)
+    if visible is None:
+        return assets
+    return assets.filter(id__in=visible)
 
 
 class WinupdStateViewSet(AssetScopeMixin, viewsets.ReadOnlyModelViewSet):
@@ -41,8 +60,10 @@ class WinupdStateViewSet(AssetScopeMixin, viewsets.ReadOnlyModelViewSet):
         return qs
 
     def list(self, request, *args, **kwargs):
-        # lazy, staleness-gated refresh: cheap no-op for unchanged machines
-        for asset in assets_with_section():
+        # lazy, staleness-gated refresh: cheap no-op for unchanged machines.
+        # Scoped: a restricted user only ever triggers ingestion work on
+        # machines they may see.
+        for asset in _visible_assets_with_section(request):
             try:
                 ingest_if_stale(asset)
             except Exception:
@@ -92,8 +113,15 @@ class WinupdDashboardView(APIView):
 
     def get(self, request):
         # lazily sync the stored template-section data into our tables
+        # (only for machines the user may see - same scope as the aggregates)
         try:
-            ingest_all_stale()
+            for asset in _visible_assets_with_section(request):
+                try:
+                    ingest_if_stale(asset)
+                except Exception:
+                    logger.exception(
+                        "winupdate dashboard ingest failed for asset %s", asset.id
+                    )
         except Exception:
             logger.exception("winupdate dashboard ingestion sweep failed")
 
@@ -152,7 +180,9 @@ class WinupdIngestView(APIView):
     def post(self, request):
         asset_id = request.data.get("asset")
         asset = InventoryBase.objects.filter(id=asset_id).first()
-        if not asset:
+        # same response for "does not exist" and "not yours": no existence
+        # oracle for machines outside the user's asset scope
+        if not asset or not _asset_is_visible(request, asset):
             return Response({"asset": ["not found"]}, 404)
         state = ingest_asset(asset)
         return Response(WinupdStateSerializer(state).data)

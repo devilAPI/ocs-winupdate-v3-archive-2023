@@ -140,3 +140,134 @@ def test_superuser_sees_all(ingested, assets, scoped_user):
         assets[0].id,
         assets[1].id,
     }
+
+
+# ---- round 2 fixes --------------------------------------------------------
+
+
+@pytest.fixture
+def scoped_user_with_add(assets, db):
+    """Scoped user holding view + add permissions on the extension."""
+    from asset.asset_group.models import AssetGroup
+    from asset.inventory_base.models import InventoryBase
+    from django.contrib.auth.models import Permission
+    from group.models import GroupAssetScope
+
+    user = User.objects.create_user("scopedadder", password="pw")
+    group = Group.objects.create(name="winupd-scope-add-test")
+    user.groups.add(group)
+    visible_group = AssetGroup.objects.create(
+        name="winupd-visible-add", user=user
+    )
+    visible_group.assets.set([InventoryBase.objects.get(id=assets[0].id)])
+    GroupAssetScope.objects.create(group=group).asset_groups.set(
+        [visible_group]
+    )
+    for codename in (
+        "view_winupdstate",
+        "view_winupditem",
+        "add_winupdstate",
+        "add_winupditem",
+    ):
+        user.user_permissions.add(Permission.objects.get(codename=codename))
+    return user
+
+
+def test_ingest_endpoint_is_asset_scoped(ingested, assets, scoped_user_with_add):
+    """A scoped user cannot force-ingest (or read state of) a hidden machine;
+    the 404 is identical to a nonexistent machine - no existence oracle."""
+    from extensions.winupdate.views import WinupdIngestView
+
+    factory = APIRequestFactory()
+
+    def _post(user, asset_id):
+        request = factory.post("/winupdate/ingest/", {"asset": asset_id})
+        pytest.importorskip("rest_framework.test").force_authenticate(
+            request, user=user
+        )
+        return WinupdIngestView.as_view()(request)
+
+    # hidden machine -> 404, same shape as a nonexistent one
+    r_hidden = _post(scoped_user_with_add, assets[1].id)
+    r_missing = _post(scoped_user_with_add, 999999)
+    assert r_hidden.status_code == 404
+    assert r_missing.status_code == 404
+    assert r_hidden.data == r_missing.data
+    # visible machine -> allowed
+    r_ok = _post(scoped_user_with_add, assets[0].id)
+    assert r_ok.status_code == 200
+    assert r_ok.data["asset"] == assets[0].id
+
+
+def test_lazy_sweep_is_scoped(ingested, assets, scoped_user_with_add):
+    """The machines-list lazy ingestion sweep only touches visible assets."""
+    from extensions.winupdate import views as wv
+
+    called = []
+
+    def spy(asset):
+        called.append(asset.id)
+
+    original = wv.ingest_if_stale
+    wv.ingest_if_stale = spy
+    try:
+        request = APIRequestFactory().get("/winupdate/machines/")
+        pytest.importorskip("rest_framework.test").force_authenticate(
+            request, user=scoped_user_with_add
+        )
+        view = wv.WinupdStateViewSet.as_view({"get": "list"})
+        response = view(request)
+        assert response.status_code == 200
+        # only the visible machine is ever ingested
+        assert set(called) <= {assets[0].id}
+    finally:
+        wv.ingest_if_stale = original
+
+
+def _load_migration_0002():
+    import importlib.util
+    from pathlib import Path
+
+    path = (
+        Path(__file__).resolve().parents[1]
+        / "migrations"
+        / "0002_strip_non_http_support_urls.py"
+    )
+    spec = importlib.util.spec_from_file_location("winupdate_m0002", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_migration_strips_stored_non_http_urls(db):
+    """0002 blankens pre-upgrade javascript:/data: URLs even if the machine
+    never reports again; http(s) URLs survive."""
+    from django.apps import apps as global_apps
+
+    from asset.inventory_base.models import InventoryBase
+    from extensions.winupdate.models import WinupdItem
+
+    asset = InventoryBase.objects.create(name="OLD-001", uuid="uuid-old-001")
+    WinupdItem.objects.create(
+        asset=asset, kb="KB0000009", support_url="javascript:alert(1)"
+    )
+    WinupdItem.objects.create(
+        asset=asset, kb="KB0000010", support_url="https://good.example/x"
+    )
+    WinupdItem.objects.create(
+        asset=asset, kb="KB0000011", support_url="data:text/html,x"
+    )
+
+    migration = _load_migration_0002()
+    migration.strip_non_http_support_urls(global_apps, None)
+
+    assert (
+        WinupdItem.objects.get(asset=asset, kb="KB0000009").support_url == ""
+    )
+    assert (
+        WinupdItem.objects.get(asset=asset, kb="KB0000010").support_url
+        == "https://good.example/x"
+    )
+    assert (
+        WinupdItem.objects.get(asset=asset, kb="KB0000011").support_url == ""
+    )
