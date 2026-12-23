@@ -54,8 +54,9 @@ class WinupdStateViewSet(AssetScopeMixin, viewsets.ReadOnlyModelViewSet):
 
     def get_queryset(self):
         qs = super().get_queryset()
-        asset = self.request.query_params.get("asset")
-        if asset:
+        asset = str(self.request.query_params.get("asset") or "").strip()
+        # guard: a non-numeric asset value would raise ValueError -> 500
+        if asset.isdigit():
             qs = qs.filter(asset_id=asset)
         return qs
 
@@ -88,8 +89,9 @@ class WinupdItemViewSet(AssetScopeMixin, viewsets.ReadOnlyModelViewSet):
     def get_queryset(self):
         qs = super().get_queryset()
         params = self.request.query_params
-        asset = params.get("asset")
-        if asset:
+        asset = str(params.get("asset") or "").strip()
+        # guard: a non-numeric asset value would raise ValueError -> 500
+        if asset.isdigit():
             qs = qs.filter(asset_id=asset)
         status = params.get("status")
         if status:

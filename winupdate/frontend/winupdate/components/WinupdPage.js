@@ -68,12 +68,10 @@ export async function createComponent(api) {
 
 		template: `
 			<div class="page-body winupdate-page">
-				<PageHeader
-					title="winupdate.page_title"
-					:subtitle="$t('winupdate.page_subtitle')"
-				/>
+				<PageHeader :page-title="$t('winupdate.page_title')" />
 				<Alert v-if="errored" variant="danger" :message="errormsg" />
 				<div v-else>
+					<p class="text-muted">{{ $t('winupdate.page_subtitle') }}</p>
 					<ul class="nav nav-tabs mb-3">
 						<li v-for="tab in tabs" :key="tab.key" class="nav-item">
 							<a

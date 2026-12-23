@@ -37,6 +37,7 @@
     "status_in_progress": "In progress",
     "status_succeeded_with_errors": "Succeeded with errors",
     "status_aborted": "Aborted",
-    "machine_section_title": "Windows Update"
+    "machine_section_title": "Windows Update",
+    "asset_name": "Machine"
   }
 }

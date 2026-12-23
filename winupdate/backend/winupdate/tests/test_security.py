@@ -225,6 +225,9 @@ def test_lazy_sweep_is_scoped(ingested, assets, scoped_user_with_add):
 
 
 def _load_migration_0002():
+    # loads the migration module by file path because Python module names
+    # cannot start with a digit (import extensions.winupdate.migrations.0002...
+    # is a SyntaxError). If 0002 is ever renamed, update this path.
     import importlib.util
     from pathlib import Path
 
@@ -271,3 +274,30 @@ def test_migration_strips_stored_non_http_urls(db):
     assert (
         WinupdItem.objects.get(asset=asset, kb="KB0000011").support_url == ""
     )
+
+
+def test_malformed_asset_param_is_not_a_500(ingested, assets, scoped_user_with_add):
+    """?asset=<non-numeric> must not raise ValueError -> HTTP 500."""
+    factory = APIRequestFactory()
+
+    def _get(user, url):
+        request = factory.get(url)
+        pytest.importorskip("rest_framework.test").force_authenticate(
+            request, user=user
+        )
+        from extensions.winupdate.views import (
+            WinupdItemViewSet,
+            WinupdStateViewSet,
+        )
+
+        if "/items/" in url:
+            return WinupdItemViewSet.as_view({"get": "list"})(request)
+        return WinupdStateViewSet.as_view({"get": "list"})(request)
+
+    admin = User.objects.create_superuser("malformedadmin", "a@a.a", "pw")
+    for url in ("/winupdate/items/?asset=abc", "/winupdate/machines/?asset=abc"):
+        response = _get(admin, url)
+        assert response.status_code == 200, url
+    # numeric filter still works
+    response = _get(admin, f"/winupdate/items/?asset={assets[0].id}")
+    assert response.status_code == 200

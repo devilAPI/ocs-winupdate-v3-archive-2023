@@ -121,6 +121,9 @@ def ingest_asset(asset, rows=None):
 
     if not rows:
         state.last_error = "no windows update section data reported"
+        # stamp the scan even on empty reports: otherwise is_stale() stays
+        # True forever and the lazy sweep re-reads this asset every request
+        state.last_scan = timezone.now()
         state.save()
         return state
 
@@ -181,17 +184,4 @@ def assets_with_section():
     ).distinct()
 
 
-def ingest_all_stale():
-    """Sweep only the assets whose inventory changed since last ingest."""
-    count = 0
-    for asset in assets_with_section():
-        try:
-            before = WinupdState.objects.filter(asset=asset).values_list(
-                "last_scan", flat=True
-            ).first()
-            state = ingest_if_stale(asset)
-            if state and (before is None or state.last_scan != before):
-                count += 1
-        except Exception:
-            logger.exception("winupdate ingestion failed for asset %s", asset.id)
-    return count
+

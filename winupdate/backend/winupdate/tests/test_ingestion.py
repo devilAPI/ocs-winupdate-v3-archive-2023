@@ -158,3 +158,16 @@ def test_ingest_is_atomic_on_error(asset, monkeypatch):
     # the previous snapshot survived
     assert WinupdItem.objects.filter(asset=asset).count() == 1
     assert WinupdItem.objects.get(asset=asset).kb == "KB5031354"
+
+
+def test_empty_rows_stamp_last_scan(asset):
+    """Empty reports must stamp last_scan, else is_stale() stays True forever
+    and the lazy sweep re-reads the asset on every request."""
+    from extensions.winupdate.ingestion import ingest_if_stale, is_stale
+
+    state = ingest_asset(asset, rows=[])
+    assert state.last_scan is not None
+    assert is_stale(state, asset) is False
+    # a second call is a cheap no-op, not a re-read
+    ingest_if_stale(asset)
+    assert WinupdState.objects.filter(asset=asset).count() == 1

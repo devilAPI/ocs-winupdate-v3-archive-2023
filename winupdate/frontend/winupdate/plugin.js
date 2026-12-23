@@ -31,7 +31,7 @@ window.OCS_EXTENSIONS["winupdate"] = {
 			headerKey: "winupdate.menu_title",
 			link: "/winupdate",
 			route: "WinupdPage",
-			icon: "download",
+			icon: "arrows-rotate",
 		})
 
 		// machine detail page section

@@ -45,6 +45,10 @@ class WinupdItem(models.Model):
     )
     kb = models.CharField(max_length=32, blank=True, default="")
     title = models.CharField(max_length=512, blank=True, default="")
+    # ISO 8601 local datetime string ('yyyy-mm-ddThh:mm:ss') as emitted by
+    # the collector (ToString('s')); stored as-is so '-date' ordering works.
+    # If a future collector emits another format, parse it here or ordering
+    # silently breaks.
     date = models.CharField(max_length=64, blank=True, default="")
     operation = models.CharField(max_length=32, blank=True, default="")
     status = models.CharField(max_length=32, blank=True, default="")
