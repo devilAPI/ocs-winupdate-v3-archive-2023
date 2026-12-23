@@ -38,6 +38,13 @@ export async function createComponent(api) {
 		},
 
 		methods: {
+			// defense in depth: the server already strips non-http(s)
+			// schemes at ingestion, but never bind an agent-supplied
+			// string to href unchecked
+			isHttpUrl(url) {
+				return /^https?:\/\//i.test(String(url || ""))
+			},
+
 			// the API paginates: follow every page so the table is not
 			// silently capped at the first page (hard ceiling guards the
 			// browser against pathological fleets)
@@ -132,8 +139,11 @@ export async function createComponent(api) {
 					@reload-datatable="load"
 				>
 					<template v-slot:cell(firstActions)="slotProps">
+						<!-- defense in depth: the server already strips
+						     non-http(s) schemes, but never bind an
+						     agent-supplied string to href unchecked -->
 						<a
-							v-if="slotProps.row.item.support_url"
+							v-if="isHttpUrl(slotProps.row.item.support_url)"
 							class="btn btn-sm btn-outline-secondary"
 							:href="slotProps.row.item.support_url"
 							target="_blank"

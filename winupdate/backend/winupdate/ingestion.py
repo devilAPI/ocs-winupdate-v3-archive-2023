@@ -51,6 +51,15 @@ def _as_bool(value):
     return str(value).strip().lower() in ("true", "1", "yes")
 
 
+def _clean_url(value):
+    """Only http(s) URLs survive: agent-supplied URLs end up as clickable
+    hrefs in the console, so a javascript: URI would be stored XSS."""
+    url = str(value or "").strip()
+    if url.startswith("https://") or url.startswith("http://"):
+        return url
+    return ""
+
+
 def _as_dt(value):
     """Parse the collector's ISO-ish datetime strings; None when invalid."""
     if not value:
@@ -137,8 +146,8 @@ def ingest_asset(asset, rows=None):
                 operation=str(row.get("operation", ""))[:32],
                 status=str(row.get("status", ""))[:32],
                 result_code=str(row.get("result_code", ""))[:8],
-                support_url=str(row.get("support_url", ""))[:1024],
-                description=str(row.get("description", "")),
+                support_url=_clean_url(row.get("support_url", ""))[:1024],
+                description=str(row.get("description", ""))[:10000],
                 source=str(row.get("source", ""))[:16],
             )
         )

@@ -1,6 +1,6 @@
 {
     "name": "WinUpdate",
-    "version": "1.0.0",
+    "version": "1.0.1",
     "author": "OCS WinUpdate Extension Team",
     "description": "Windows Update inventory for OCS Inventory 3.x: update history (KB, result codes), last scan/install dates, pending reboot and WU service state, with dashboard and per-machine drill-down.",
     "django_app": "winupdate"

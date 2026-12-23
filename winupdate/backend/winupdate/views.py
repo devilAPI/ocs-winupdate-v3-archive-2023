@@ -3,6 +3,7 @@
 import logging
 
 from asset.inventory_base.models import InventoryBase
+from asset.inventory_base.scope import AssetScopeMixin, visible_asset_ids_for
 from django.db.models import Count, Q
 from rest_framework import viewsets
 from rest_framework.filters import OrderingFilter, SearchFilter
@@ -18,9 +19,13 @@ from .serializers import WinupdItemSerializer, WinupdStateSerializer
 logger = logging.getLogger("extensions.winupdate")
 
 
-class WinupdStateViewSet(viewsets.ReadOnlyModelViewSet):
-    """Per-machine Windows Update state (read-only; refreshed by the agent)."""
+class WinupdStateViewSet(AssetScopeMixin, viewsets.ReadOnlyModelViewSet):
+    """Per-machine Windows Update state (read-only; refreshed by the agent).
 
+    AssetScopeMixin restricts the queryset to the machines the requesting
+    user may see (core per-asset authorization)."""
+
+    asset_scope_field = "asset"
     queryset = WinupdState.objects.select_related("asset").all()
     serializer_class = WinupdStateSerializer
     permission_classes = [DefaultModelPermissions]
@@ -45,9 +50,13 @@ class WinupdStateViewSet(viewsets.ReadOnlyModelViewSet):
         return super().list(request, *args, **kwargs)
 
 
-class WinupdItemViewSet(viewsets.ReadOnlyModelViewSet):
-    """Windows Update history entries across all machines."""
+class WinupdItemViewSet(AssetScopeMixin, viewsets.ReadOnlyModelViewSet):
+    """Windows Update history entries across all machines.
 
+    AssetScopeMixin restricts the queryset to the machines the requesting
+    user may see (core per-asset authorization)."""
+
+    asset_scope_field = "asset"
     queryset = WinupdItem.objects.select_related("asset").all()
     serializer_class = WinupdItemSerializer
     permission_classes = [DefaultModelPermissions]
@@ -88,15 +97,20 @@ class WinupdDashboardView(APIView):
         except Exception:
             logger.exception("winupdate dashboard ingestion sweep failed")
 
-        states = list(
-            WinupdState.objects.select_related("asset").all()
-        )
+        # per-asset authorization: only aggregate what the user may see
+        visible = visible_asset_ids_for(request)
+        states_qs = WinupdState.objects.select_related("asset")
+        items_qs = WinupdItem.objects
+        if visible is not None:
+            states_qs = states_qs.filter(asset_id__in=visible)
+            items_qs = items_qs.filter(asset_id__in=visible)
+        states = list(states_qs)
         status_counts = dict(
-            WinupdItem.objects.values_list("status")
+            items_qs.values_list("status")
             .annotate(n=Count("id"))
             .values_list("status", "n")
         )
-        recent_failed = WinupdItem.objects.filter(
+        recent_failed = items_qs.filter(
             Q(status__iexact="Failed") | Q(status__iexact="Aborted")
         ).select_related("asset").order_by("-date")[:20]
 

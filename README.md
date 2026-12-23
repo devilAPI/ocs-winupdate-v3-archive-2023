@@ -86,6 +86,16 @@ deployment package, no scheduled task required.
   extension's own Django model permissions (`winupdate_view_winupdstate`).
 - `winupdate_setup` is idempotent: safe to re-run after every upgrade
   (it refreshes the embedded collector).
+- Security: all endpoints enforce the core per-asset authorization
+  (`AssetScopeMixin` / `visible_asset_ids_for`): a permission-scoped user
+  only ever sees machines they may already see in the console. Agent-supplied
+  support URLs are reduced to http(s) schemes at ingestion (stored-XSS
+  hardening), and the frontend additionally refuses to bind a non-http(s)
+  URL to an href. Operations note: the `WinUpd WIN` template section runs
+  PowerShell on every Windows agent at inventory time - this is the core
+  template system working as designed, but it means anyone who can edit
+  template sections has fleet code execution. Restrict template-edit
+  permissions accordingly.
 
 ## Development
 
