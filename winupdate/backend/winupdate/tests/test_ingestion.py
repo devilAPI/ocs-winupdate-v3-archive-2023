@@ -99,3 +99,58 @@ def test_state_one_per_asset(asset):
     ingest_asset(asset, rows=[_row()])
     ingest_asset(asset, rows=[_row()])
     assert WinupdState.objects.filter(asset=asset).count() == 1
+
+
+def test_is_stale_logic(asset):
+    from extensions.winupdate.ingestion import is_stale
+
+    # no state -> stale
+    assert is_stale(None, asset) is True
+    state = ingest_asset(asset, rows=[_row()])
+    # no last_update on the asset yet, but we have ingested -> not stale
+    assert is_stale(state, asset) is False
+    # last_update newer than last_scan -> stale
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    asset.last_update = timezone.now() + timedelta(minutes=5)
+    asset.save()
+    assert is_stale(state, asset) is True
+    # last_update older than last_scan -> not stale
+    asset.last_update = timezone.now() - timedelta(days=365)
+    asset.save()
+    state.refresh_from_db()
+    assert is_stale(state, asset) is False
+
+
+def test_ingest_if_stale_is_cheap_noop(asset):
+    from extensions.winupdate.ingestion import ingest_if_stale
+
+    ingest_asset(asset, rows=[_row()])
+    item_ids = list(
+        WinupdItem.objects.filter(asset=asset).values_list("id", flat=True)
+    )
+    ingest_if_stale(asset)  # not stale -> no re-ingest
+    assert sorted(
+        WinupdItem.objects.filter(asset=asset).values_list("id", flat=True)
+    ) == sorted(item_ids)
+
+
+def test_ingest_is_atomic_on_error(asset, monkeypatch):
+    # a failing bulk_create must not leave the table half-replaced
+    ingest_asset(asset, rows=[_row()])
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(
+        "extensions.winupdate.models.WinupdItem.bulk_create", boom
+    )
+    try:
+        ingest_asset(asset, rows=[_row(kb="KB0000001")])
+    except Exception:
+        pass
+    # the previous snapshot survived
+    assert WinupdItem.objects.filter(asset=asset).count() == 1
+    assert WinupdItem.objects.get(asset=asset).kb == "KB5031354"

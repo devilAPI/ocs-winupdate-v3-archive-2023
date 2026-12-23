@@ -35,14 +35,27 @@ export async function createComponent(api) {
 		},
 
 		methods: {
+			// the API paginates: follow every page so the table is not
+			// silently capped at the first page (hard ceiling guards the
+			// browser against pathological fleets)
+			async loadAll(url, params) {
+				let rows = []
+				for (let page = 0; page < 40; page++) {
+					const res = await api.http.get(url, { params })
+					const data = res?.data ?? {}
+					const results = data.results ?? (Array.isArray(data) ? data : [])
+					rows = rows.concat(results)
+					if (!data.next || !results.length) break
+					// keep filters, advance the offset
+					params = { ...params, offset: rows.length }
+				}
+				return rows
+			},
 			async load() {
 				this.loading = true
 				this.errored = false
 				try {
-					const res = await api.http.get("winupdate/machines/", {
-						params: { limit: 500 },
-					})
-					const rows = res?.data?.results ?? res?.data ?? []
+					const rows = await this.loadAll("winupdate/machines/", { limit: 500 })
 					this.rowdata = rows.map((row) => ({
 						...row,
 						pending_reboot: row.pending_reboot

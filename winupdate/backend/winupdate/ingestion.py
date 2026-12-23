@@ -6,6 +6,11 @@ the server creates one asset.InventorySection row per update with one
 InventoryField per template field. Machine-level state is repeated on every
 row by the collector. This module turns those rows into WinupdState +
 WinupdItem entries.
+
+Ingestion is lazy and cheap: an asset is only re-ingested when its inventory
+data is newer than the last ingestion (`asset.last_update` vs
+`state.last_scan`), so dashboard/machine requests do not trigger a full
+fleet re-sweep on every call. The manual `ingest/` endpoint forces a re-run.
 """
 
 import logging
@@ -13,6 +18,7 @@ from datetime import datetime
 
 from asset.inventory_base.models import InventoryBase
 from asset.inventory_section.models import InventorySection
+from django.db import transaction
 from django.utils import timezone
 from inventory.section.models import Section
 
@@ -75,6 +81,24 @@ def get_section_rows(asset):
     return rows
 
 
+def is_stale(state, asset):
+    """True when the asset's inventory changed since the last ingestion.
+
+    Unknown freshness (no state row / no last_update) counts as stale so
+    the first report after installation is always ingested.
+    """
+    if state is None:
+        return True
+    last_update = getattr(asset, "last_update", None)
+    if not last_update:
+        # cannot tell: only re-ingest when we never have
+        return state.last_scan is None
+    if state.last_scan is None:
+        return True
+    return last_update > state.last_scan
+
+
+@transaction.atomic
 def ingest_asset(asset, rows=None):
     """Replace the WinupdState + WinupdItem snapshot for one asset.
 
@@ -127,19 +151,38 @@ def ingest_asset(asset, rows=None):
     return state
 
 
-def ingest_all_stale():
-    """Sweep every asset having a WinUpd section (dashboard refresh)."""
+def ingest_if_stale(asset):
+    """Ingest one asset only when its inventory data changed. Cheap no-op
+    otherwise; used by the lazy dashboard/machine endpoints."""
+    state = WinupdState.objects.filter(asset=asset).first()
+    if not is_stale(state, asset):
+        return state
+    return ingest_asset(asset)
+
+
+def assets_with_section():
+    """All assets that reported a WinUpd section at least once."""
     sections = list(Section.objects.filter(name=SECTION_NAME))
     if not sections:
-        return 0
-    asset_ids = InventorySection.objects.filter(
-        template_section__in=sections
-    ).values_list("base_id", flat=True)
+        return InventoryBase.objects.none()
+    return InventoryBase.objects.filter(
+        id__in=InventorySection.objects.filter(
+            template_section__in=sections
+        ).values_list("base_id", flat=True)
+    ).distinct()
+
+
+def ingest_all_stale():
+    """Sweep only the assets whose inventory changed since last ingest."""
     count = 0
-    for asset in InventoryBase.objects.filter(id__in=asset_ids).distinct():
+    for asset in assets_with_section():
         try:
-            ingest_asset(asset)
-            count += 1
+            before = WinupdState.objects.filter(asset=asset).values_list(
+                "last_scan", flat=True
+            ).first()
+            state = ingest_if_stale(asset)
+            if state and (before is None or state.last_scan != before):
+                count += 1
         except Exception:
             logger.exception("winupdate ingestion failed for asset %s", asset.id)
     return count

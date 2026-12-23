@@ -11,7 +11,7 @@ from rest_framework.views import APIView
 
 from permission.permissions import DefaultModelPermissions
 
-from .ingestion import ingest_all_stale, ingest_asset
+from .ingestion import assets_with_section, ingest_all_stale, ingest_asset, ingest_if_stale
 from .models import WinupdItem, WinupdState
 from .serializers import WinupdItemSerializer, WinupdStateSerializer
 
@@ -34,6 +34,15 @@ class WinupdStateViewSet(viewsets.ReadOnlyModelViewSet):
         if asset:
             qs = qs.filter(asset_id=asset)
         return qs
+
+    def list(self, request, *args, **kwargs):
+        # lazy, staleness-gated refresh: cheap no-op for unchanged machines
+        for asset in assets_with_section():
+            try:
+                ingest_if_stale(asset)
+            except Exception:
+                logger.exception("winupdate lazy ingest failed for asset %s", asset.id)
+        return super().list(request, *args, **kwargs)
 
 
 class WinupdItemViewSet(viewsets.ReadOnlyModelViewSet):

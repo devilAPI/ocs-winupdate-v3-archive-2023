@@ -43,22 +43,49 @@ agent (Dart)                     server (Django)
                                                    /api/winupdate/* ◀── Vue
 ```
 
-## Install
+## Install (clean server)
+
+The backend ships with its migrations (`backend/winupdate/migrations/`), so a
+normal install applies them automatically. If you modified the models,
+generate migrations **on the server** (it has the DB environment) and commit
+them with the code as one atomic step:
 
 ```bash
-# 1. copy the extension folder into the server's extensions dir
-cp -r winupdate /opt/ocs-backend/extensions/winupdate
+# 0. (only after model changes) regenerate migrations ON THE SERVER:
+#    python manage.py makemigrations winupdate
+#    then copy extensions/winupdate/migrations/ back into your checkout
+
+# 1. copy the extension into the server's extensions dir
+#    (backend app content only: the folder that contains extension.json)
+cp -r winupdate/backend/winupdate /opt/ocs-backend/extensions/winupdate
+
+# 2. register, migrate, enable
 cd /opt/ocs-backend
 python manage.py extensions install winupdate
 python manage.py extensions enable winupdate
 python manage.py winupdate_setup     # creates the WinUpd WIN template section
 
-# 2. frontend: copy into the console's public extensions dir
+# 3. restart the app server so the new routes are mounted
+#    (runserver: kill + start; production: restart your WSGI workers)
+
+# 4. frontend: copy into the console's public extensions dir
 cp -r winupdate/frontend/winupdate <frontend>/public/extensions/winupdate
 ```
 
 The section is attached to every `WIN` template; agents pick it up on their
-next inventory run and report automatically.
+next inventory run and report automatically. No client-side staging, no
+deployment package, no scheduled task required.
+
+## Production notes
+
+- Ingestion is lazy and staleness-gated: a machine is re-ingested only when
+  its inventory changed (`asset.last_update` vs the last ingest), and each
+  ingest runs in a single DB transaction (snapshot replace is atomic).
+- Frontend tables follow the API pagination (up to 40 pages x 500 rows).
+- All endpoints are read-only except `ingest/` (admin/debug) and gated by the
+  extension's own Django model permissions (`winupdate_view_winupdstate`).
+- `winupdate_setup` is idempotent: safe to re-run after every upgrade
+  (it refreshes the embedded collector).
 
 ## Development
 
@@ -70,4 +97,4 @@ next inventory run and report automatically.
 
 ## License
 
-GPLv2, like the original v2 plugin (`v2-plugin/LICENSE`).
+GPLv2 (see [LICENSE](LICENSE)), like the original v2 plugin.
